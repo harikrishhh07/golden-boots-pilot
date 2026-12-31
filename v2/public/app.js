@@ -201,6 +201,7 @@ const tabs = {
   Wellbeing: "heart-pulse",
   Opportunities: "trophy",
   Rewards: "award",
+  Pathways: "route",
   Inbox: "mail",
   Copilot: "sparkles",
   Settings: "settings",
@@ -216,6 +217,11 @@ function reports() {
     .sort((a, b) => b.at - a.at);
 }
 const nav = (p, t) => btn(t || p, "nav", p, "link");
+function profilePortrait(person, className = "") {
+  return person.photo
+    ? `<img class="profile-photo ${className}" src="${esc(person.photo)}" alt="Profile photo">`
+    : `<span class="profile-fallback ${className}">${esc(person.avatar || person.name?.[0] || "★")}</span>`;
+}
 function render() {
   staff = ["teacher", "coach"].includes(user.role);
   child = kids().find((k) => k.id === child?.id) || kids()[0];
@@ -226,7 +232,7 @@ function render() {
         "Calendar",
         "Assessments",
         "Reports",
-        ...(user.role === "coach" ? ["Training", "Opportunities"] : []),
+        ...(user.role === "coach" ? ["Pathways", "Training", "Opportunities"] : []),
         "Inbox",
         "Settings",
       ]
@@ -234,6 +240,7 @@ function render() {
         "Overview",
         ...(user.role === "parent" ? ["My children", "My team"] : []),
         "Calendar",
+        "Pathways",
         "School",
         "Football",
         "Training",
@@ -252,7 +259,7 @@ function render() {
       : "";
   app.innerHTML = `<div class="shell"><aside>${btn(icon("x"), "menu", "", "mobile dismiss")}${brand}<small>${roles[user.role]}</small><nav>${menu.map((t) => btn(icon(tabs[t]) + t + (t !== "Inbox" && d.inbox.some((m) => !m.read && m.section === t) ? '<span class="unread-dot" aria-label="New updates"></span>' : ""), "nav", t, page === t ? "selected" : "")).join("")}</nav>
  ${btn(icon("log-out") + " Sign out", "logout", "", "exit")}</aside><section class="workspace">
- <header>${btn(icon("menu"), "menu", "", "mobile")}<strong>${page}</strong><div class="tools">${picker}${btn(icon("refresh-cw"), "nav", page, "small reload")}${btn(icon("bell") + (d.unread ? " •" : ""), "nav", "Inbox", "small")}${btn(esc(user.avatar || user.name[0]), "nav", "Settings", "avatar")}</div></header>
+ <header>${btn(icon("menu"), "menu", "", "mobile")}<strong>${page}</strong><div class="tools">${picker}${btn(icon("refresh-cw"), "nav", page, "small reload")}${btn(icon("bell") + (d.unread ? " •" : ""), "nav", "Inbox", "small")}${btn(profilePortrait(user), "nav", "Settings", "avatar")}</div></header>
  <div class="content">${!staff && !child && !["Settings", "Inbox", "My children"].includes(page) ? children() : view()}</div></section></div>`;
   refreshIcons();
 }
@@ -319,6 +326,12 @@ function view() {
           create(),
         ) +
         `<div class="stats">${stats.map(([label, v, i]) => `<article><span>${icon(i)}</span><div><p>${label}</p><h2>${v}</h2></div></article>`).join("")}</div>
+ ${!staff ? `<div class="pathway-summary">${["football", "study"].map((track) => {
+          const level = child.pathways?.[track] || 1;
+          return card(track === "football" ? "Football pathway" : "Study pathway",
+            `<p>Level ${level} · ${esc(GBPathways[track][level - 1].name)}</p><progress max="5" value="${level}"></progress>`,
+            nav("Pathways", "View pathway"));
+        }).join("")}</div>` : ""}
  <div class="columns"><div>${card("Up next", list(up.slice(0, 6), eventRow, "Your calendar is clear."), nav("Calendar", "See calendar"))}
  ${card("Latest reports", list(rr.slice(0, 3), reportRow, "Completed assessments will appear here."), nav("Reports", "View all"))}</div><div>
  ${card(
@@ -343,6 +356,8 @@ function view() {
     case "Students":
     case "Players":
       return directory();
+    case "Pathways":
+      return pathwaysView();
     case "Calendar":
       return calendar(ev);
     case "Assessments":
@@ -869,6 +884,63 @@ function goals(rr) {
   );
 }
 
+function scheduleNote(s) {
+  if (!s) return "";
+  return `<p class="schedule-note">${s.conflicts ? "Schedule conflicts need to be resolved." :
+    "No conflicts found in recorded commitments."} ${!s.school || !s.practice ?
+    "Some school or training times are missing. Check them with the family." : "School and training times are recorded."}</p>`;
+}
+function pathwayTimeline(track, level) {
+  return `<ol class="pathway-list">${GBPathways[track].map((item, i) => {
+    const n = i + 1;
+    return `<li class="${n === level ? "current" : n < level ? "complete" : "locked"}">
+      <div class="row"><b>${n} · ${esc(item.name)}</b>${tag(n === level ? "Current level" : n < level ? "Completed" : n === level + 1 ? "Next level" : "Upcoming")}</div>
+      ${track === "football" ? `<p>India · ${esc(item.India)}</p><p>Dubai · ${esc(item.Dubai)}</p>` :
+        `<p>${esc(item.grade)} · ${esc(item.goal)}</p><p>Support · ${esc(item.help)}</p>`}</li>`;
+  }).join("")}</ol>`;
+}
+function pathwaysView() {
+  if (staff) return heading("Player pathways", "Confirm the next football level for connected players.") +
+    list(roster().filter((k) => k.pathways), (k) => {
+      const p = k.pathways, level = p.football;
+      return card(esc(k.name), `<p>Level ${level} · ${esc(GBPathways.football[level - 1].name)}</p>
+        ${p.study ? `<p>Shared study level · ${esc(GBPathways.study[p.study - 1].name)}</p>` : ""}
+        ${scheduleNote(k.pathwaySchedule)}
+        <details><summary>View football levels</summary>${pathwayTimeline("football", level)}</details>
+        ${level < 5 ? p.confirmed ? tag("Awaiting parent decision") :
+          btn("Confirm next level", "pathwayConfirm", k.id, "primary") : tag("Advanced reached")}`);
+    }, "Connect a player to begin.");
+  const p = child.pathways || { football: 1, study: 1 };
+  return heading("Development pathways", "Football and study progress independently. Each starts at level 1.") +
+    scheduleNote(child.pathwaySchedule) +
+    `<div class="columns"><div>${["football", "study"].map((track) => {
+      const level = p[track], next = level + 1;
+      const ready = track === "study" || p.confirmed?.level === next;
+      return card(track === "football" ? "Football pathway" : "Study pathway",
+        pathwayTimeline(track, level) + (level === 5 ? tag("Pathway complete") :
+          track === "football" && !ready ? "<p>A connected coach must confirm the next level.</p>" :
+          user.role === "parent" ? btn("Choose next level", "pathwayMove", track, "primary") :
+            "<p>Your parent chooses when to move to the next level.</p>"));
+    }).join("")}</div><div>
+      ${user.role === "parent" ? card("Study privacy",
+        `<p>Study results remain private. You can share the study level with connected coaches.</p>
+        ${btn(p.shareStudy ? "Stop sharing study level" : "Share study level", "pathwayShare", p.shareStudy ? "off" : "on", "link")}`) : ""}
+      ${card("Before each move", "<p>The coach confirms football readiness and the parent chooses. Review training and study time before moving either pathway.</p>")}
+      ${card("Higher education entry guide", entryGuide())}
+    </div></div>`;
+}
+function entryGuide() {
+  const rows = [
+    ["India", "Class 12 marks", "CUET, JEE or NEET as applicable", "Sports certificates for sports quota"],
+    ["UAE", "Grade 12 certificate and equivalency if requested", "English test such as IELTS", "University rules and sports scholarship"],
+    ["UK", "Predicted or final grades", "IELTS or similar and some subject tests", "UCAS form, statement and reference"],
+    ["USA", "Grades 9–12 record", "SAT or ACT at many universities, English test at some", "Essays, activities and recommendations"],
+    ["US college soccer", "16 core courses and minimum grade average", "As each college asks", "NCAA registration and match videos"],
+  ];
+  return `<p>Family checklist from the supplied study pathway. Confirm current requirements on official websites. Golden Boots does not provide mentoring, write essays or promise admission.</p>
+    ${rows.map(([region, grades, tests, prep]) => `<section class="goal"><b>${esc(region)}</b><p>${esc(grades)}</p><p>Tests · ${esc(tests)}</p><p>Prepare · ${esc(prep)}</p></section>`).join("")}`;
+}
+
 function extras() {
   const student = user.role === "student",
     parent = user.role === "parent";
@@ -898,7 +970,7 @@ function extras() {
       (!staff
         ? card(
             "Your club pathway",
-            `<p>${esc(child.level || "Academy player")} · ${esc(child.position)}</p><p>${esc(child.goal)}</p><ol><li>Practise the target skill</li><li>Request your coach’s review</li><li>Play a tournament</li><li>Check trial requirements</li><li>Attend an approved trial</li></ol>${goals(reports().filter((r) => r.role === "coach"))}<p>Ask your coach for a readiness review. Confirm eligibility and registration with the organizer.</p>`,
+            `<p>Level ${child.pathways.football} · ${esc(GBPathways.football[child.pathways.football - 1].name)} · ${esc(child.position)}</p><p>${esc(child.goal)}</p>${nav("Pathways", "View football pathway")}<ol><li>Practise the target skill</li><li>Request your coach’s review</li><li>Play a tournament</li><li>Check trial requirements</li><li>Attend an approved trial</li></ol>${goals(reports().filter((r) => r.role === "coach"))}<p>Ask your coach for a readiness review. Confirm eligibility and registration with the organizer.</p>`,
           )
         : "") +
       card(
@@ -957,7 +1029,7 @@ function extras() {
       heading("Your account", roles[user.role]) +
       card(
         esc(user.name),
-        `<p>${esc(user.email)}</p><p>${d.smtp ? "Email notifications on" : d.cloud ? "Delivery disabled" : "Local mail previews"} · ${d.forms ? "Google Forms · " + esc(d.formStatus) : "In-app assessments"}</p><form data-kind="profile">${select("Avatar", "avatar", ["⚽", "⭐", "🏆", "📚", "🦁", "🚀"], user.avatar)}${staff ? ["org", "subject", "grades", "location", "hours", "qual"].map((k, i) => input(["Institution", "Subjects or specialty", "Grades or age groups", "Location", "Availability", "Qualifications"][i], k, "text", user[k], "", true)).join("") + input("Available days for suggested times", "freeDays", "text", user.freeDays, 'placeholder="Mon, Wed, Fri"', true) + input("Available from", "freeStart", "time", user.freeStart, "", true) + input("Available until", "freeEnd", "time", user.freeEnd, "", true) : ""}${submit("Save profile")}</form>`,
+        `<div class="photo-settings">${profilePortrait(user, "large-portrait")}${btn("Add or change photo", "photo", "", "primary")}${user.photo ? btn("Remove photo", "removePhoto") : ""}</div><p>${esc(user.email)}</p><p>${d.smtp ? "Email notifications on" : d.cloud ? "Delivery disabled" : "Local mail previews"} · ${d.forms ? "Google Forms · " + esc(d.formStatus) : "In-app assessments"}</p><form data-kind="profile">${select("Avatar", "avatar", ["⚽", "⭐", "🏆", "📚", "🦁", "🚀"], user.avatar)}${staff ? ["org", "subject", "grades", "location", "hours", "qual"].map((k, i) => input(["Institution", "Subjects or specialty", "Grades or age groups", "Location", "Availability", "Qualifications"][i], k, "text", user[k], "", true)).join("") + input("Available days for suggested times", "freeDays", "text", user.freeDays, 'placeholder="Mon, Wed, Fri"', true) + input("Available from", "freeStart", "time", user.freeStart, "", true) + input("Available until", "freeEnd", "time", user.freeEnd, "", true) : ""}${submit("Save profile")}</form>`,
       ) +
       card(
         "Notification status",
@@ -1037,6 +1109,38 @@ async function action(a, v) {
     case "week":
       week = v === "0" ? 0 : week + Number(v);
       return render();
+    case "photo":
+      return form("Add profile photo", "profilePhoto",
+        '<label class="wide">Choose a photo<input type="file" name="photoFile" accept="image/jpeg,image/png,image/webp" required></label>' +
+        '<div id="photo-preview" class="wide"></div><p>JPEG, PNG or WebP, up to 10 MB.</p>',
+        "Save photo", v);
+    case "removePhoto":
+      if (!confirm("Remove your profile photo?")) return;
+      await api("profilePhoto", { remove: true, child: v || user.id });
+      await load();
+      return toast("Photo removed");
+    case "pathwayConfirm": {
+      const k = roster().find((x) => x.id === v);
+      if (!k?.pathways) return;
+      const next = k.pathways.football + 1;
+      return form("Confirm " + GBPathways.football[next - 1].name, "pathwayConfirm",
+        scheduleNote(k.pathwaySchedule) +
+        `<input type="hidden" name="level" value="${next}">` +
+        '<label class="check wide"><input type="checkbox" name="reviewed" required>I reviewed school and training time and confirm this player is ready.</label>',
+        "Confirm readiness", v);
+    }
+    case "pathwayMove": {
+      const next = child.pathways[v] + 1;
+      return form("Choose " + GBPathways[v][next - 1].name, "pathwayMove",
+        scheduleNote(child.pathwaySchedule) +
+        `<input type="hidden" name="track" value="${v}"><input type="hidden" name="level" value="${next}">` +
+        '<label class="check wide"><input type="checkbox" name="reviewed" required>I reviewed school and training time and choose this next level.</label>',
+        "Move to next level");
+    }
+    case "pathwayShare":
+      await api("pathwayShare", { child: child.id, share: v });
+      await load();
+      return toast("Study sharing updated");
     case "child":
       return childForm(v);
     case "team":
@@ -1227,6 +1331,21 @@ document.addEventListener("click", (ev) => {
 });
 document.addEventListener("change", (ev) => {
   let el = ev.target;
+  if (el.name === "photoFile") {
+    const preview = $("#photo-preview");
+    preview.replaceChildren();
+    if (el.files[0]) {
+      preparePhoto(el.files[0]).then((data) => {
+        if (el.files[0] && preview.isConnected) {
+          const img = document.createElement("img");
+          img.className = "profile-photo large-portrait";
+          img.src = data;
+          img.alt = "Photo preview";
+          preview.replaceChildren(img);
+        }
+      }).catch((err) => toast(err.message));
+    }
+  }
   if (el.name === "repeat") {
     el.form.elements.count.value = el.value === "Once" ? 1 : 2;
   }
@@ -1260,6 +1379,24 @@ document.addEventListener("change", (ev) => {
     el.form.querySelector(".primary").textContent = "Check schedule";
   }
 });
+async function preparePhoto(file) {
+  if (!file || !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+      file.size > 10 * 1024 * 1024) throw Error("Choose a JPEG, PNG or WebP under 10 MB.");
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.8);
+  } finally {
+    bitmap.close();
+  }
+}
 document.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   let f = ev.target,
@@ -1271,6 +1408,7 @@ document.addEventListener("submit", async (ev) => {
       child: child?.id,
       role: f.elements.namedItem("role")?.value || role,
     };
+  if (k === "pathwayConfirm") data.child = f.dataset.id;
   if (data.start) data.start = +new Date(data.start);
   b.disabled = true;
   try {
@@ -1294,6 +1432,11 @@ document.addEventListener("submit", async (ev) => {
       f.dataset.checked = "yes";
       b.textContent = "Publish";
       return;
+    }
+    if (k === "profilePhoto") {
+      data.photo = await preparePhoto(f.elements.photoFile.files[0]);
+      delete data.photoFile;
+      data.child = f.dataset.id || user.id;
     }
     let file = f.elements.attachment?.files[0];
     delete data.attachment;

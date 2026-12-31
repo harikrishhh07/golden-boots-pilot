@@ -77,12 +77,43 @@ test("Golden Boots · fresh accounts through both report cards", async (t) => {
   await req("student", "login", { email: email("student"), password });
   let data = await req("parent"),
     child = data.people[0].id;
+  const photo = "data:image/jpeg;base64," + Buffer.from([255, 216, 255, 224, 255, 217]).toString("base64");
+  await req("parent", "profilePhoto", { child, photo });
+  assert.equal((await req("student")).user.photo, photo);
+  await assert.rejects(req("student", "profilePhoto", { child: (await req("parent")).user.id, photo }));
+  await req("parent", "profilePhoto", { child, remove: true });
+  assert.equal((await req("student")).user.photo, "");
   let start = Date.now() + 4000;
   for (let role of ["teacher", "coach"]) {
     let id = data.directory.find((u) => u.role === role).id;
     await req("parent", "connect", { child, id });
     let l = (await req(role)).links[0];
     await req(role, "accept", { id: l.id });
+    if (role === "coach") {
+      let family = (await req("parent")).people.find((p) => p.id === child);
+      assert.equal(family.pathways.football, 1);
+      assert.equal(family.pathways.study, 1);
+      let player = (await req("coach")).people.find((p) => p.id === child);
+      assert.equal(player.pathways.study, undefined);
+      await assert.rejects(req("parent", "pathwayMove", {
+        child, track: "football", level: 2, reviewed: "on",
+      }));
+      await assert.rejects(req("student", "pathwayMove", {
+        child, track: "study", level: 2, reviewed: "on",
+      }));
+      await req("coach", "pathwayConfirm", { child, level: 2, reviewed: "on" });
+      await req("parent", "pathwayMove", { child, track: "football", level: 2, reviewed: "on" });
+      await assert.rejects(req("parent", "pathwayMove", {
+        child, track: "study", level: 3, reviewed: "on",
+      }));
+      await req("parent", "pathwayMove", { child, track: "study", level: 2, reviewed: "on" });
+      player = (await req("coach")).people.find((p) => p.id === child);
+      assert.equal(player.pathways.football, 2);
+      assert.equal(player.pathways.study, undefined);
+      await req("parent", "pathwayShare", { child, share: "on" });
+      assert.equal((await req("coach")).people.find((p) => p.id === child).pathways.study, 2);
+      await req("parent", "pathwayShare", { child, share: "off" });
+    }
     await req(role, "group", { name: "Team", ["kid_" + child]: "on" });
     let group = (await req(role)).groups[0];
     let event = {

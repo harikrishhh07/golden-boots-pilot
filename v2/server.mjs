@@ -1,4 +1,5 @@
 import "./public/templates.js";
+import "./public/pathway-data.js";
 import { specialistAnswer } from "./agents.mjs";
 import { createIdentity, verifyPassword, resetIdentity } from "./identity.mjs";
 import {
@@ -466,6 +467,28 @@ function suggest(e) {
     }
   throw Error("No free daytime slot in the next 21 days.");
 }
+function pathwayState(k) {
+  const p = k.pathways || {};
+  return {
+    football: p.football || 1,
+    study: p.study || 1,
+    confirmed: p.confirmed && linked(k.id, p.confirmed.coach) ? p.confirmed : null,
+    shareStudy: !!p.shareStudy,
+  };
+}
+function pathwaySchedule(k) {
+  const slots = blocks(k);
+  const school = slots.filter((s) => s.p === "school");
+  const practice = slots.filter((s) => s.p === "practice");
+  let conflicts = school.some((a) => practice.some((b) =>
+    a.n === b.n && a.a < b.b && b.a < a.b));
+  const upcoming = dataStore().events.filter((e) =>
+    e.child === k.id && e.status === "Confirmed" && e.end > now() &&
+    e.start < now() + 7 * day);
+  conflicts ||= upcoming.some((e) =>
+    clashes(k.id, e.owner, e.start, e.end, e.id, e.batch).length > 0);
+  return { school: !!school.length, practice: !!practice.length, conflicts: !!conflicts };
+}
 function state(u, q) {
   let base = {
     cloud,
@@ -540,14 +563,22 @@ function state(u, q) {
       .slice(0, 50);
   const peopleList = kids.map((k) =>
     staff
-      ? { id: k.id, name: k.name, grade: k.grade, role: k.role }
+      ? { id: k.id, name: k.name, grade: k.grade, role: k.role,
+          ...(u.role === "coach" ? { pathways: {
+            football: pathwayState(k).football,
+            confirmed: pathwayState(k).confirmed,
+            ...(pathwayState(k).shareStudy ? { study: pathwayState(k).study } : {}),
+          }, pathwaySchedule: pathwaySchedule(k) } : {}) }
       : {
           ...fields(k, childKeys),
           ...safe(k),
+          photo: k.photo || "",
           email: k.email,
           logs: k.logs,
           points: k.points,
           ...progress(k),
+          pathways: pathwayState(k),
+          pathwaySchedule: pathwaySchedule(k),
           plan: plan(k),
         },
   );
@@ -573,7 +604,7 @@ function state(u, q) {
   let inbox = dataStore().inbox.filter((m) => m.uid === u.id);
   return {
     ...base,
-    user: { ...safe(u), email: u.email, avatar: u.avatar },
+    user: { ...safe(u), email: u.email, avatar: u.avatar, photo: u.photo || "" },
     people: peopleList,
     directory,
     links: ls.map((l) => ({
@@ -1191,6 +1222,53 @@ function run(u, a, b) {
   )
     return updateEvent(u, a, b);
   switch (a) {
+    case "pathwayConfirm": {
+      check(u.role === "coach" && k?.role === "student" && linked(k.id, u.id));
+      const p = pathwayState(k);
+      check(p.football < 5 && Number(b.level) === p.football + 1,
+        "Confirm only the next football level.");
+      check(!pathwaySchedule(k).conflicts && b.reviewed === "on",
+        "Review school and training time and resolve schedule conflicts first.");
+      k.pathways = { ...p, confirmed: { level: p.football + 1, coach: u.id, at: now() } };
+      family({ child: k.id }, "Football pathway review", "Your coach confirmed the next level. Review the schedule and choose whether to move.");
+      break;
+    }
+    case "pathwayMove": {
+      check(u.role === "parent" && owns(u, k));
+      const p = pathwayState(k), track = b.track;
+      check(["football", "study"].includes(track) && p[track] < 5 &&
+        Number(b.level) === p[track] + 1, "Choose the next level in order.");
+      check(b.reviewed === "on" && !pathwaySchedule(k).conflicts,
+        "Review school and training time and resolve schedule conflicts first.");
+      if (track === "football")
+        check(p.confirmed?.level === p.football + 1 &&
+          linked(k.id, p.confirmed.coach), "A connected coach must confirm the next level first.");
+      k.pathways = { ...p, [track]: p[track] + 1,
+        ...(track === "football" ? { confirmed: null } : {}) };
+      break;
+    }
+    case "pathwayShare": {
+      check(u.role === "parent" && owns(u, k));
+      k.pathways = { ...pathwayState(k), shareStudy: b.share === "on" };
+      break;
+    }
+    case "profilePhoto": {
+      const target = b.child && b.child !== u.id ? get(b.child) : u;
+      check(target && (target.id === u.id || (u.role === "parent" && owns(u, target))));
+      if (b.remove === true) {
+        target.photo = "";
+        break;
+      }
+      const photo = String(b.photo || "");
+      check(photo.startsWith("data:image/jpeg;base64,") && photo.length <= 350000,
+        "Choose a smaller profile photo.");
+      const bytes = Buffer.from(photo.slice(23), "base64");
+      check(bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8 &&
+        bytes[2] === 0xff && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9,
+        "Choose a valid photo.");
+      target.photo = photo;
+      break;
+    }
     case "profile":
       if (staff && b.freeDays) {
         check(
